@@ -1223,6 +1223,17 @@ pub mod ffi {
         ) -> Result<()>;
         /// Removes an image from the style.
         fn style_remove_image(self: Pin<&mut MapRenderer>, id: &str);
+        /// Sets a `global-state` property the style's expressions read.
+        fn style_set_global_state_string(self: Pin<&mut MapRenderer>, name: &str, value: &str);
+        fn style_set_global_state_bool(self: Pin<&mut MapRenderer>, name: &str, value: bool);
+        fn style_set_global_state_number(self: Pin<&mut MapRenderer>, name: &str, value: f64);
+        fn style_set_global_state_null(self: Pin<&mut MapRenderer>, name: &str);
+        /// The list form takes a comma-joined string (option values are simple tokens).
+        fn style_set_global_state_string_list(
+            self: Pin<&mut MapRenderer>,
+            name: &str,
+            comma_joined: &str,
+        );
         /// Adds a source to the style.
         fn style_add_source(
             self: Pin<&mut MapRenderer>,

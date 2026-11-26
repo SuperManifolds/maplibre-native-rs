@@ -5,6 +5,17 @@ use crate::{
     AnyLayer, ImageId, ImageRenderer, Layer, LayerId, Source, SourceId, SourceRefMut, StyleError,
 };
 
+/// A value for a style `global-state` property. The list form is for options whose
+/// state is an array of tokens (e.g. selected signal or POI categories).
+#[derive(Debug, Clone)]
+pub enum GlobalStateValue {
+    String(String),
+    Bool(bool),
+    Number(f64),
+    Null,
+    StringList(Vec<String>),
+}
+
 /// A mutable reference to the renderer's current map style.
 #[derive(Debug)]
 pub struct StyleRef<'a, S> {
@@ -49,6 +60,23 @@ impl<'a, S> StyleRef<'a, S> {
     /// No-op if `id` does not match an existing image.
     pub fn remove_image(&mut self, id: impl AsRef<str>) {
         self.image_renderer.instance.pin_mut().style_remove_image(id.as_ref());
+    }
+
+    /// Sets a style `global-state` property, the GL-JS global state the style's
+    /// expressions read. Changing it re-evaluates the affected layers on the next
+    /// render.
+    pub fn set_global_state(&mut self, name: impl AsRef<str>, value: GlobalStateValue) {
+        let name = name.as_ref();
+        let renderer = self.image_renderer.instance.pin_mut();
+        match value {
+            GlobalStateValue::String(s) => renderer.style_set_global_state_string(name, &s),
+            GlobalStateValue::Bool(b) => renderer.style_set_global_state_bool(name, b),
+            GlobalStateValue::Number(n) => renderer.style_set_global_state_number(name, n),
+            GlobalStateValue::Null => renderer.style_set_global_state_null(name),
+            GlobalStateValue::StringList(list) => {
+                renderer.style_set_global_state_string_list(name, &list.join(","));
+            }
+        }
     }
 
     /// Adds a source to the current map style and returns its stable source ID.

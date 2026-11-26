@@ -22,4 +22,4 @@ pub use sources::{
     AnySource, GeoJsonSource, GeoJsonSourceRefMut, OpaqueSource, OpaqueSourceRefMut, Source,
     SourceId, SourceRefMut, SourceType,
 };
-pub use style_ref::StyleRef;
+pub use style_ref::{GlobalStateValue, StyleRef};
