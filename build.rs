@@ -30,7 +30,7 @@ const MLN_COMMIT: &str = "a41aff6a54e01bcd7047561a2e24c0e0de8e4aa3";
 #[cfg(not(feature = "wgpu"))]
 const MLN_REPOSITORY_URL: &str = "https://github.com/maplibre/maplibre-native.git";
 #[cfg(not(feature = "wgpu"))]
-const MLN_COMMIT: &str = "35cf39b72f45cfea55a34ffe7358ade5c950a3c5";
+const MLN_COMMIT: &str = "125fe6bc9854691dd428c513882d1e29fbc63fea";
 
 const BRIDGE_RS: &str = "src/bridge.rs";
 const BRIDGE_CPP_DIR: &str = "src/cpp";
