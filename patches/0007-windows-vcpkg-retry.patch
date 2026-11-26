@@ -1,8 +1,8 @@
-diff --git a/platform/windows/Get-VendorPackages.ps1 b/platform/windows/Get-VendorPackages.ps1
-index 5874a32..4bb35eb 100644
---- a/platform/windows/Get-VendorPackages.ps1
-+++ b/platform/windows/Get-VendorPackages.ps1
-@@ -28,19 +28,44 @@ switch($Renderer)
+diff --git i/platform/windows/Get-VendorPackages.ps1 w/platform/windows/Get-VendorPackages.ps1
+index 7c2cac6..2dd400a 100644
+--- i/platform/windows/Get-VendorPackages.ps1
++++ w/platform/windows/Get-VendorPackages.ps1
+@@ -30,19 +30,44 @@ switch($Renderer)
  	'All'    { $renderer_packages = @('egl', 'opengl-registry'); break }
  }
  
@@ -33,7 +33,7 @@ index 5874a32..4bb35eb 100644
 -        ('--overlay-triplets={0}' -f [System.IO.Path]::Combine($PWD.Path, 'vendor', 'vcpkg-custom-triplets')),
 -        ('--triplet={0}' -f $Triplet),
 -        '--clean-after-build',
--        'install', 'curl', 'dlfcn-win32', 'glfw3', 'libuv', 'libjpeg-turbo', 'libpng', 'libwebp'
+-        'install', 'curl', 'glfw3', 'libuv', 'libjpeg-turbo', 'libpng', 'libwebp'
 -    ) + $renderer_packages + $(if(${With-ICU}) {@('icu')} else {@()})
 -)
 +$vcpkg_install_args = @(
@@ -41,7 +41,7 @@ index 5874a32..4bb35eb 100644
 +    ('--overlay-triplets={0}' -f [System.IO.Path]::Combine($PWD.Path, 'vendor', 'vcpkg-custom-triplets')),
 +    ('--triplet={0}' -f $Triplet),
 +    '--clean-after-build',
-+    'install', 'curl', 'dlfcn-win32', 'glfw3', 'libuv', 'libjpeg-turbo', 'libpng', 'libwebp'
++    'install', 'curl', 'glfw3', 'libuv', 'libjpeg-turbo', 'libpng', 'libwebp'
 +) + $renderer_packages + $(if(${With-ICU}) {@('icu')} else {@()})
 +
 +for($attempt = 1; $attempt -le 3; $attempt++)

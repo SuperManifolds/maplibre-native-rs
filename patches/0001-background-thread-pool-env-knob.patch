@@ -1,9 +1,9 @@
-diff --git i/src/mbgl/util/thread_pool.hpp w/src/mbgl/util/thread_pool.hpp
-index f4898b6..0dea96e 100644
---- i/src/mbgl/util/thread_pool.hpp
-+++ w/src/mbgl/util/thread_pool.hpp
+diff --git i/src/mln/util/thread_pool.hpp w/src/mln/util/thread_pool.hpp
+index e267530..4279cb0 100644
+--- i/src/mln/util/thread_pool.hpp
++++ w/src/mln/util/thread_pool.hpp
 @@ -8,6 +8,7 @@
- #include <mbgl/util/instrumentation.hpp>
+ #include <mln/util/instrumentation.hpp>
  
  #include <condition_variable>
 +#include <cstdlib>
@@ -31,4 +31,4 @@ index f4898b6..0dea96e 100644
 +    }
  };
  
- } // namespace mbgl
+ } // namespace mln

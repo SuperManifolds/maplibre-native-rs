@@ -1,21 +1,19 @@
-diff --git i/include/mbgl/gfx/shader_group.hpp w/include/mbgl/gfx/shader_group.hpp
-index 5b58430..ee5355c 100644
---- i/include/mbgl/gfx/shader_group.hpp
-+++ w/include/mbgl/gfx/shader_group.hpp
-@@ -4,11 +4,10 @@
- #include <mbgl/util/containers.hpp>
- #include <mbgl/util/hash.hpp>
+diff --git i/include/mln/gfx/shader_group.hpp w/include/mln/gfx/shader_group.hpp
+index 1dc9c2a..f0645e8 100644
+--- i/include/mln/gfx/shader_group.hpp
++++ w/include/mln/gfx/shader_group.hpp
+@@ -4,9 +4,9 @@
+ #include <mln/util/containers.hpp>
+ #include <mln/util/hash.hpp>
  
--#include <iomanip>
 +#include <charconv>
  #include <memory>
- #include <mutex>
  #include <shared_mutex>
 -#include <sstream>
  #include <string>
  
- namespace mbgl {
-@@ -165,7 +164,17 @@ protected:
+ namespace mln {
+@@ -163,7 +163,17 @@ protected:
      using PropertyHashType = std::uint64_t;
  
      std::string getShaderName(const std::string_view& name, const PropertyHashType key) {

@@ -1,7 +1,7 @@
-diff --git i/src/mbgl/vulkan/texture2d.cpp w/src/mbgl/vulkan/texture2d.cpp
-index 4143cff..8b23148 100644
---- i/src/mbgl/vulkan/texture2d.cpp
-+++ w/src/mbgl/vulkan/texture2d.cpp
+diff --git i/src/mln/vulkan/texture2d.cpp w/src/mln/vulkan/texture2d.cpp
+index 7514198..ffa4234 100644
+--- i/src/mln/vulkan/texture2d.cpp
++++ w/src/mln/vulkan/texture2d.cpp
 @@ -340,9 +340,14 @@ void Texture2D::createTexture() {
          allocCreateInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
          allocCreateInfo.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
@@ -19,7 +19,7 @@ index 4143cff..8b23148 100644
      }
  
      imageAllocation = std::make_shared<ImageAllocation>(backend.getAllocator());
-@@ -666,6 +671,10 @@ std::shared_ptr<PremultipliedImage> Texture2D::readImage() {
+@@ -747,6 +752,10 @@ std::shared_ptr<PremultipliedImage> Texture2D::readImage() {
          void* mappedData_ = nullptr;
          vmaMapMemory(context.getBackend().getAllocator(), imageAllocation->allocation, &mappedData_);
  
