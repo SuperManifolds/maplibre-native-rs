@@ -9,10 +9,15 @@ use crate::{
 /// state is an array of tokens (e.g. selected signal or POI categories).
 #[derive(Debug, Clone)]
 pub enum GlobalStateValue {
+    /// A string value.
     String(String),
+    /// A boolean value.
     Bool(bool),
+    /// A numeric value.
     Number(f64),
+    /// A null value, which resets the property to the style's declared default.
     Null,
+    /// A list of string tokens (e.g. selected signal or POI categories).
     StringList(Vec<String>),
 }
 

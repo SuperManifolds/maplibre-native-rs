@@ -327,8 +327,7 @@ fn resolve_mln_core() -> (PathBuf, Vec<PathBuf>) {
 /// and transitive system dependencies.
 #[cfg(windows)]
 fn link_windows_vcpkg(maplibre_root: &Path) {
-    let vcpkg_root =
-        maplibre_root.join("platform").join("windows").join("vendor").join("vcpkg");
+    let vcpkg_root = maplibre_root.join("platform").join("windows").join("vendor").join("vcpkg");
     env::set_var("VCPKG_ROOT", &vcpkg_root);
     // The custom triplet is named `x64-windows` (which the vcpkg crate treats as
     // dynamic) but actually builds static libs with a dynamic CRT. VCPKGRS_DYNAMIC
@@ -939,6 +938,10 @@ fn build_mln() {
         println!("cargo:rustc-link-lib=mbgl-vendor-parsedate");
         println!("cargo:rustc-link-lib=mbgl-vendor-csscolorparser");
         println!("cargo:rustc-link-lib=mlt-cpp"); // provided with maplibre-native
+                                                  // mlt-cpp's integer codec (int.cpp) calls FastPFor's __fastpackwithoutmask*,
+                                                  // which live in the separate fastpfor-lib archive. Link it after mlt-cpp so a
+                                                  // single-pass linker resolves those references.
+        println!("cargo:rustc-link-lib=fastpfor-lib");
         if is_apple {
             // darwin builds vendored ICU (system sqlite3 is linked below for all darwin builds)
             println!("cargo:rustc-link-lib=mbgl-vendor-icu");
@@ -968,7 +971,7 @@ fn build_mln() {
             if link_vendored_shader_libs(&build_dir) == 0 {
                 println!("cargo:rustc-link-lib=glslang"); //sudo dnf install libglslang-devel
                 println!("cargo:rustc-link-lib=glslang-default-resource-limits"); //sudo dnf install libglslang-devel
-                // `SPIRV-Tools-opt` depends on symbols from `SPIRV-Tools`.
+                                                                                  // `SPIRV-Tools-opt` depends on symbols from `SPIRV-Tools`.
                 println!("cargo:rustc-link-lib=SPIRV-Tools-opt"); //sudo dnf install spirv-tools-devel
                 println!("cargo:rustc-link-lib=SPIRV-Tools"); //sudo dnf install spirv-tools-devel
             }
