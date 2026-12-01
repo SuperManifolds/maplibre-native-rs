@@ -438,10 +438,26 @@ fn build_bridge(lib_name: &str, include_dirs: &[PathBuf], backend: GraphicsApi) 
             .define("WIN32", None);
     }
 
+    // mbgl-core is always a Release build (see `config.profile`), so it is compiled
+    // with NDEBUG. Its public headers change class layouts on NDEBUG (`RunLoop`
+    // gains a thread-id member ahead of its `weakFactory`), so the bridge must
+    // match. Otherwise its inline copies of those members read the wrong offsets;
+    // GCC keeps the bridge's copies, and every actor message is silently dropped.
+    build.define("NDEBUG", None);
+
+    // `gfx::Backend::DefaultType` follows the backend macro, so the bridge defines
+    // the same one mbgl-core's cmake does.
+    if matches!(backend, GraphicsApi::Metal) {
+        build.define("MLN_RENDER_BACKEND_METAL", Some("1"));
+    }
+    if matches!(backend, GraphicsApi::Vulkan) {
+        build.define("MLN_RENDER_BACKEND_VULKAN", Some("1"));
+    }
     if matches!(backend, GraphicsApi::OpenGl(_)) {
         build.define("MLN_RENDER_BACKEND_OPENGL", Some("1"));
     }
     if matches!(backend, GraphicsApi::WGPU) {
+        build.define("MLN_RENDER_BACKEND_WEBGPU", Some("1"));
         build.flag_if_supported("-DMLN_WEBGPU_IMPL_FFI=1");
         build.flag_if_supported("-DMLN_WEBGPU_IMPL_WGPU=1");
     }
