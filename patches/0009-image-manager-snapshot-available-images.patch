@@ -1,0 +1,74 @@
+diff --git i/src/mln/renderer/image_manager.cpp w/src/mln/renderer/image_manager.cpp
+index f169dc4..a96c271 100644
+--- i/src/mln/renderer/image_manager.cpp
++++ w/src/mln/renderer/image_manager.cpp
+@@ -53,7 +53,8 @@ void ImageManager::addImage(Immutable<style::Image::Impl> image_) {
+         requestedImagesCacheSize += image_->image.bytes();
+     }
+ 
+-    mutate(availableImages, [&](auto& ids) { ids.emplace(image_->id); });
++    availableImageIds.emplace(image_->id);
++    availableImagesSnapshot.reset();
+     images.emplace(image_->id, std::move(image_));
+ }
+ 
+@@ -101,7 +102,8 @@ void ImageManager::removeImage(const std::string& id) {
+     }
+ 
+     images.erase(it);
+-    mutate(availableImages, [&](auto& ids) { ids.erase(id); });
++    availableImageIds.erase(id);
++    availableImagesSnapshot.reset();
+     updatedImageVersions.erase(id);
+ }
+ 
+@@ -204,7 +206,11 @@ void ImageManager::reduceMemoryUseIfCacheSizeExceedsLimit() {
+ Immutable<std::set<std::string>> ImageManager::getAvailableImages() const {
+     MLN_TRACE_FUNC();
+     std::scoped_lock readWriteLock(rwLock);
+-    return availableImages;
++    if (!availableImagesSnapshot) {
++        availableImagesSnapshot = Immutable<std::set<std::string>>(
++            makeMutable<std::set<std::string>>(availableImageIds));
++    }
++    return *availableImagesSnapshot;
+ }
+ 
+ void ImageManager::clear() {
+@@ -214,7 +220,8 @@ void ImageManager::clear() {
+     assert(missingImageRequestors.empty());
+ 
+     images.clear();
+-    availableImages = makeMutable<std::set<std::string>>();
++    availableImageIds.clear();
++    availableImagesSnapshot.reset();
+     updatedImageVersions.clear();
+     requestedImages.clear();
+     loaded = false;
+diff --git i/src/mln/renderer/image_manager.hpp w/src/mln/renderer/image_manager.hpp
+index d31787d..69d82b1 100644
+--- i/src/mln/renderer/image_manager.hpp
++++ w/src/mln/renderer/image_manager.hpp
+@@ -3,6 +3,8 @@
+ #include <mln/style/image_impl.hpp>
+ #include <mln/util/immutable.hpp>
+ 
++#include <optional>
++
+ #include <map>
+ #include <memory>
+ #include <mutex>
+@@ -70,8 +72,11 @@ private:
+     std::map<std::string, std::set<ImageRequestor*>> requestedImages;
+     std::size_t requestedImagesCacheSize = 0ul;
+     ImageMap images;
+-    // Mirror of 'ImageMap images;' keys.
+-    Immutable<std::set<std::string>> availableImages = makeMutable<std::set<std::string>>();
++    // Mirror of 'ImageMap images;' keys, edited in place. getAvailableImages()
++    // snapshots it once per change, so loading a sprite of N images copies the set
++    // once instead of once per image.
++    std::set<std::string> availableImageIds;
++    mutable std::optional<Immutable<std::set<std::string>>> availableImagesSnapshot;
+ 
+     ImageManagerObserver* observer = nullptr;
+ 
