@@ -1,0 +1,212 @@
+diff --git i/src/mln/renderer/sources/render_vector_source.cpp w/src/mln/renderer/sources/render_vector_source.cpp
+index e3fe92a..dbc56f9 100644
+--- i/src/mln/renderer/sources/render_vector_source.cpp
++++ w/src/mln/renderer/sources/render_vector_source.cpp
+@@ -43,7 +43,7 @@ void RenderVectorSource::updateInternal(const Tileset& tileset,
+                                    tileID, baseImpl->id, parameters, tileset, observer_, fastPFOREnabled);
+                            } else {
+                                return std::make_unique<VectorMVTTile>(
+-                                   tileID, baseImpl->id, parameters, tileset, observer_);
++                                   tileID, baseImpl->id, parameters, tileset, observer_, fastPFOREnabled);
+                            }
+                        });
+ }
+diff --git i/src/mln/tile/vector_mlt_tile.cpp w/src/mln/tile/vector_mlt_tile.cpp
+index 3e777fa..635820c 100644
+--- i/src/mln/tile/vector_mlt_tile.cpp
++++ w/src/mln/tile/vector_mlt_tile.cpp
+@@ -2,7 +2,6 @@
+ 
+ #include <mln/renderer/tile_parameters.hpp>
+ #include <mln/tile/tile_loader_impl.hpp>
+-#include <mln/tile/vector_mlt_tile_data.hpp>
+ 
+ #include <utility>
+ 
+@@ -28,7 +27,7 @@ VectorMLTTile::~VectorMLTTile() {
+ 
+ void VectorMLTTile::setData(const std::shared_ptr<const std::string>& data_) {
+     if (!obsolete) {
+-        GeometryTile::setData(data_ ? std::make_unique<VectorMLTTileData>(data_, fastPFOREnabled) : nullptr);
++        GeometryTile::setData(makeTileData(data_, true, fastPFOREnabled));
+     }
+ }
+ 
+diff --git i/src/mln/tile/vector_mvt_tile.cpp w/src/mln/tile/vector_mvt_tile.cpp
+index 0e3ca66..e085e88 100644
+--- i/src/mln/tile/vector_mvt_tile.cpp
++++ w/src/mln/tile/vector_mvt_tile.cpp
+@@ -2,7 +2,6 @@
+ 
+ #include <mln/renderer/tile_parameters.hpp>
+ #include <mln/tile/tile_loader_impl.hpp>
+-#include <mln/tile/vector_mvt_tile_data.hpp>
+ 
+ #include <utility>
+ 
+@@ -12,8 +11,10 @@ VectorMVTTile::VectorMVTTile(const OverscaledTileID& id_,
+                              std::string sourceID_,
+                              const TileParameters& parameters_,
+                              const Tileset& tileset_,
+-                             TileObserver* observer_)
+-    : VectorTile(id_, std::move(sourceID_), parameters_, tileset_, observer_) {}
++                             TileObserver* observer_,
++                             bool fastPFOREnabled_)
++    : VectorTile(id_, std::move(sourceID_), parameters_, tileset_, observer_),
++      fastPFOREnabled(fastPFOREnabled_) {}
+ 
+ VectorMVTTile::~VectorMVTTile() {
+     // this needs to be explicitly deleted in the most-derived destructor
+@@ -26,7 +27,7 @@ VectorMVTTile::~VectorMVTTile() {
+ 
+ void VectorMVTTile::setData(const std::shared_ptr<const std::string>& data_) {
+     if (!obsolete) {
+-        GeometryTile::setData(data_ ? std::make_unique<VectorMVTTileData>(data_) : nullptr);
++        GeometryTile::setData(makeTileData(data_, false, fastPFOREnabled));
+     }
+ }
+ 
+diff --git i/src/mln/tile/vector_mvt_tile.hpp w/src/mln/tile/vector_mvt_tile.hpp
+index 30ff1a4..a4d021c 100644
+--- i/src/mln/tile/vector_mvt_tile.hpp
++++ w/src/mln/tile/vector_mvt_tile.hpp
+@@ -15,11 +15,15 @@ public:
+                   std::string sourceID,
+                   const TileParameters&,
+                   const Tileset&,
+-                  TileObserver* observer = nullptr);
++                  TileObserver* observer = nullptr,
++                  bool fastPFOREnabled = false);
+ 
+     ~VectorMVTTile() override;
+ 
+     void setData(const std::shared_ptr<const std::string>& data) override;
++
++private:
++    bool fastPFOREnabled;
+ };
+ 
+ } // namespace mln
+diff --git i/src/mln/tile/vector_tile.cpp w/src/mln/tile/vector_tile.cpp
+index 81b5d9e..d15aa4c 100644
+--- i/src/mln/tile/vector_tile.cpp
++++ w/src/mln/tile/vector_tile.cpp
+@@ -2,11 +2,89 @@
+ 
+ #include <mln/renderer/tile_parameters.hpp>
+ #include <mln/tile/tile_loader_impl.hpp>
++#include <mln/tile/vector_mlt_tile_data.hpp>
++#include <mln/tile/vector_mvt_tile_data.hpp>
+ 
++#include <cstdint>
++#include <optional>
+ #include <utility>
+ 
+ namespace mln {
+ 
++namespace {
++
++constexpr std::uint8_t mvtLayerKey = 0x1A; // field 3 (layers), wire type 2 (length-delimited)
++constexpr std::uint32_t mltLayerTag = 1;
++constexpr unsigned maxVarintShift = 63;
++
++std::optional<std::uint64_t> readVarint(const std::string& data, std::size_t& pos) {
++    std::uint64_t value = 0;
++    for (unsigned shift = 0; pos < data.size() && shift <= maxVarintShift; shift += 7) {
++        const auto byte = static_cast<std::uint8_t>(data[pos++]);
++        value |= static_cast<std::uint64_t>(byte & 0x7F) << shift;
++        if ((byte & 0x80) == 0) {
++            return value;
++        }
++    }
++    return std::nullopt;
++}
++
++// True when the data is a sequence of length-delimited layer messages that ends
++// exactly at the end of the buffer, which is all an MVT tile holds at the top level.
++bool framedAsMVT(const std::string& data) {
++    std::size_t pos = 0;
++    while (pos < data.size()) {
++        if (static_cast<std::uint8_t>(data[pos++]) != mvtLayerKey) {
++            return false;
++        }
++        const auto length = readVarint(data, pos);
++        if (!length || *length > data.size() - pos) {
++            return false;
++        }
++        pos += *length;
++    }
++    return true;
++}
++
++// True when the data is a sequence of length-prefixed MLT layers, each starting
++// with a layer tag, that ends exactly at the end of the buffer.
++bool framedAsMLT(const std::string& data) {
++    std::size_t pos = 0;
++    while (pos < data.size()) {
++        const auto length = readVarint(data, pos);
++        if (!length || *length == 0 || *length > data.size() - pos) {
++            return false;
++        }
++        std::size_t tagPos = pos;
++        const auto tag = readVarint(data, tagPos);
++        if (!tag || *tag != mltLayerTag) {
++            return false;
++        }
++        pos += *length;
++    }
++    return true;
++}
++
++} // namespace
++
++std::unique_ptr<GeometryTileData> VectorTile::makeTileData(const std::shared_ptr<const std::string>& data,
++                                                           bool declaredMLT,
++                                                           bool fastPFOREnabled) {
++    if (!data) {
++        return nullptr;
++    }
++    bool useMLT = declaredMLT;
++    if (declaredMLT && !framedAsMLT(*data) && framedAsMVT(*data)) {
++        useMLT = false;
++    } else if (!declaredMLT && !framedAsMVT(*data) && framedAsMLT(*data)) {
++        useMLT = true;
++    }
++    if (useMLT) {
++        return std::make_unique<VectorMLTTileData>(data, fastPFOREnabled);
++    }
++    return std::make_unique<VectorMVTTileData>(data);
++}
++
+ VectorTile::VectorTile(const OverscaledTileID& id_,
+                        std::string sourceID_,
+                        const TileParameters& parameters_,
+diff --git i/src/mln/tile/vector_tile.hpp w/src/mln/tile/vector_tile.hpp
+index 2a5d482..f35b531 100644
+--- i/src/mln/tile/vector_tile.hpp
++++ w/src/mln/tile/vector_tile.hpp
+@@ -3,6 +3,9 @@
+ #include <mln/tile/geometry_tile.hpp>
+ #include <mln/tile/tile_loader.hpp>
+ 
++#include <memory>
++#include <string>
++
+ namespace mln {
+ 
+ class Tileset;
+@@ -24,6 +27,14 @@ public:
+     virtual void setData(const std::shared_ptr<const std::string>&) = 0;
+ 
+ protected:
++    // Parses tile data as the source's declared encoding, unless the bytes are
++    // framed as the other encoding and not as the declared one. A CDN that caches
++    // one response per URL can hand an MLT tile to a source declared MVT, or the
++    // reverse, when the server picks the encoding from the request's Accept header.
++    static std::unique_ptr<GeometryTileData> makeTileData(const std::shared_ptr<const std::string>& data,
++                                                          bool declaredMLT,
++                                                          bool fastPFOREnabled);
++
+     // this needs to be explicitly deleted in the most-derived destructor
+     // see `~VectorMVTTile`
+     std::unique_ptr<TileLoader<VectorTile>> loader;
