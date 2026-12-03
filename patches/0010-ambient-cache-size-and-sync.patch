@@ -1,0 +1,54 @@
+diff --git i/platform/default/src/mln/storage/database_file_source.cpp w/platform/default/src/mln/storage/database_file_source.cpp
+index 61d2ca6..0f0e162 100644
+--- i/platform/default/src/mln/storage/database_file_source.cpp
++++ w/platform/default/src/mln/storage/database_file_source.cpp
+@@ -168,7 +168,15 @@ public:
+               std::move(onlineFileSource),
+               resourceOptions_.cachePath())),
+           resourceOptions(resourceOptions_.clone()),
+-          clientOptions(clientOptions_.clone()) {}
++          clientOptions(clientOptions_.clone()) {
++        // Apply the requested ambient cache size; without this the database keeps
++        // its own 50 MiB default whatever ResourceOptions asks for.
++        if (resourceOptions.maximumCacheSize() != util::DEFAULT_MAX_CACHE_SIZE) {
++            actor().invoke(&DatabaseFileSourceThread::setMaximumAmbientCacheSize,
++                           resourceOptions.maximumCacheSize(),
++                           [](const std::exception_ptr&) {});
++        }
++    }
+ 
+     ActorRef<DatabaseFileSourceThread> actor() const { return thread->actor(); }
+ 
+diff --git i/platform/default/src/mln/storage/offline_database.cpp w/platform/default/src/mln/storage/offline_database.cpp
+index 253e4d0..2a0fd19 100644
+--- i/platform/default/src/mln/storage/offline_database.cpp
++++ w/platform/default/src/mln/storage/offline_database.cpp
+@@ -56,6 +56,10 @@ void OfflineDatabase::initialize() {
+         mapbox::sqlite::Database::open(path, mapbox::sqlite::ReadWriteCreate));
+     db->setBusyTimeout(Milliseconds::max());
+     db->exec("PRAGMA foreign_keys = ON");
++    // synchronous is per connection. FULL syncs on every commit, and every cache
++    // read is a write (it updates the accessed time). The ambient cache can be
++    // rebuilt, and a corrupt database is deleted and recreated below.
++    db->exec("PRAGMA synchronous = NORMAL");
+ 
+     const auto userVersion = getPragma<int64_t>("PRAGMA user_version");
+     switch (userVersion) {
+@@ -184,7 +188,7 @@ void OfflineDatabase::createSchema() {
+ 
+     vacuum();
+     db->exec("PRAGMA journal_mode = DELETE");
+-    db->exec("PRAGMA synchronous = FULL");
++    db->exec("PRAGMA synchronous = NORMAL");
+     mapbox::sqlite::Transaction transaction(*db);
+     db->exec(offlineDatabaseSchema);
+     db->exec("PRAGMA user_version = 6");
+@@ -210,7 +214,7 @@ void OfflineDatabase::migrateToVersion5() {
+     checkFlags();
+ 
+     db->exec("PRAGMA journal_mode = DELETE");
+-    db->exec("PRAGMA synchronous = FULL");
++    db->exec("PRAGMA synchronous = NORMAL");
+     db->exec("PRAGMA user_version = 5");
+ }
+ 
