@@ -1,0 +1,13 @@
+--- a/src/mln/vulkan/renderer_backend.cpp
++++ b/src/mln/vulkan/renderer_backend.cpp
+@@ -510,6 +510,10 @@
+     allocatorCreateInfo.device = device.get();
+     allocatorCreateInfo.instance = instance.get();
+     allocatorCreateInfo.pVulkanFunctions = &functions;
++    // VMA's default 256 MiB blocks (first block 32 MiB) reserve about 128 MiB per
++    // renderer across the four memory types mbgl uses, nearly all of it empty for
++    // a headless tile renderer. 16 MiB blocks start at 2 MiB and grow on demand.
++    allocatorCreateInfo.preferredLargeHeapBlockSize = 16ull * 1024 * 1024;
+ 
+     VkResult result = vmaCreateAllocator(&allocatorCreateInfo, &allocator);
+     if (result != VK_SUCCESS) {
