@@ -1,0 +1,54 @@
+diff --git i/src/mln/renderer/style_diff.cpp w/src/mln/renderer/style_diff.cpp
+index 7b75fb7..a987a9e 100644
+--- i/src/mln/renderer/style_diff.cpp
++++ w/src/mln/renderer/style_diff.cpp
+@@ -4,6 +4,8 @@
+ #include <mln/util/variant.hpp>
+ #include <mln/util/longest_common_subsequence.hpp>
+ 
++#include <algorithm>
++
+ namespace mln {
+ 
+ template <class T, class Eq>
+@@ -44,7 +46,39 @@ StyleDifference<T> diff(const Immutable<std::vector<T>>& a, const Immutable<std:
+ 
+ ImageDifference diffImages(const Immutable<std::vector<ImmutableImage>>& a,
+                            const Immutable<std::vector<ImmutableImage>>& b) {
+-    return diff(a, b, [](const ImmutableImage& lhs, const ImmutableImage& rhs) { return lhs->id == rhs->id; });
++    // Style images are kept sorted by id (Style::Impl::addImage, onSpriteLoaded), so a
++    // linear merge finds the same difference as the LCS diff. The LCS diff keeps one
++    // vector of 2(N+M)+1 entries per edit step, O((N+M)^2) memory when a sprite of
++    // thousands of images arrives: about 1 GB for two 4038-image sprites.
++    const auto byId = [](const ImmutableImage& lhs, const ImmutableImage& rhs) {
++        return lhs->id < rhs->id;
++    };
++    if (!std::is_sorted(a->begin(), a->end(), byId) || !std::is_sorted(b->begin(), b->end(), byId)) {
++        return diff(a, b, [](const ImmutableImage& lhs, const ImmutableImage& rhs) { return lhs->id == rhs->id; });
++    }
++
++    ImageDifference result;
++    if (a == b) {
++        return result;
++    }
++    auto aIt = a->begin();
++    auto bIt = b->begin();
++    while (aIt != a->end() || bIt != b->end()) {
++        if (bIt == b->end() || (aIt != a->end() && (*aIt)->id < (*bIt)->id)) {
++            result.removed.emplace((*aIt)->id, *aIt);
++            ++aIt;
++        } else if (aIt == a->end() || (*bIt)->id < (*aIt)->id) {
++            result.added.emplace((*bIt)->id, *bIt);
++            ++bIt;
++        } else {
++            if (aIt->get() != bIt->get()) {
++                result.changed.emplace((*bIt)->id, StyleChange<ImmutableImage>{*aIt, *bIt});
++            }
++            ++aIt;
++            ++bIt;
++        }
++    }
++    return result;
+ }
+ 
+ SourceDifference diffSources(const Immutable<std::vector<ImmutableSource>>& a,
