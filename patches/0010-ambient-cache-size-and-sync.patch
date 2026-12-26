@@ -16,39 +16,156 @@ index 61d2ca6..0f0e162 100644
 +                           [](const std::exception_ptr&) {});
 +        }
 +    }
- 
+
      ActorRef<DatabaseFileSourceThread> actor() const { return thread->actor(); }
- 
+
 diff --git i/platform/default/src/mln/storage/offline_database.cpp w/platform/default/src/mln/storage/offline_database.cpp
-index 253e4d0..2a0fd19 100644
+index 253e4d0..984f28c 100644
 --- i/platform/default/src/mln/storage/offline_database.cpp
 +++ w/platform/default/src/mln/storage/offline_database.cpp
-@@ -56,6 +56,10 @@ void OfflineDatabase::initialize() {
-         mapbox::sqlite::Database::open(path, mapbox::sqlite::ReadWriteCreate));
-     db->setBusyTimeout(Milliseconds::max());
-     db->exec("PRAGMA foreign_keys = ON");
-+    // synchronous is per connection. FULL syncs on every commit, and every cache
-+    // read is a write (it updates the accessed time). The ambient cache can be
-+    // rebuilt, and a corrupt database is deleted and recreated below.
-+    db->exec("PRAGMA synchronous = NORMAL");
- 
-     const auto userVersion = getPragma<int64_t>("PRAGMA user_version");
-     switch (userVersion) {
-@@ -184,7 +188,7 @@ void OfflineDatabase::createSchema() {
- 
+@@ -64,7 +64,7 @@ void OfflineDatabase::initialize() {
+             // Newly created database, or old cache-only database; remove old table if it exists.
+             removeOldCacheTable();
+             createSchema();
+-            return;
++            break;
+         case 2:
+             migrateToVersion3();
+             // fall through
+@@ -78,12 +78,19 @@ void OfflineDatabase::initialize() {
+             migrateToVersion6();
+             // fall through
+         case 6:
+-            // Happy path; we're done
+-            return;
++            break;
+         default:
+             // Downgrade: delete the database and try to reinitialize.
+             removeExisting();
+             initialize();
++            return;
++    }
++
++    // The mode persists in the database; synchronous is per connection. WAL
++    // with NORMAL syncs at checkpoints and preserves database consistency if a
++    // write is interrupted. VFSs without WAL keep their default sync setting.
++    if (getPragma<std::string>("PRAGMA journal_mode = WAL") == "wal") {
++        db->exec("PRAGMA synchronous = NORMAL");
+     }
+ }
+
+@@ -183,8 +190,6 @@ void OfflineDatabase::createSchema() {
+     checkFlags();
+
      vacuum();
-     db->exec("PRAGMA journal_mode = DELETE");
+-    db->exec("PRAGMA journal_mode = DELETE");
 -    db->exec("PRAGMA synchronous = FULL");
-+    db->exec("PRAGMA synchronous = NORMAL");
      mapbox::sqlite::Transaction transaction(*db);
      db->exec(offlineDatabaseSchema);
      db->exec("PRAGMA user_version = 6");
-@@ -210,7 +214,7 @@ void OfflineDatabase::migrateToVersion5() {
+@@ -209,8 +214,6 @@ void OfflineDatabase::migrateToVersion5() {
+     assert(db);
      checkFlags();
- 
-     db->exec("PRAGMA journal_mode = DELETE");
+
+-    db->exec("PRAGMA journal_mode = DELETE");
 -    db->exec("PRAGMA synchronous = FULL");
-+    db->exec("PRAGMA synchronous = NORMAL");
      db->exec("PRAGMA user_version = 5");
  }
- 
+
+diff --git i/test/storage/offline_database.test.cpp w/test/storage/offline_database.test.cpp
+index 3270602..605afa9 100644
+--- i/test/storage/offline_database.test.cpp
++++ w/test/storage/offline_database.test.cpp
+@@ -29,6 +29,7 @@ static void deleteDatabaseFiles() {
+     // Delete leftover journaling files as well.
+     util::deleteFile(filename);
+     util::deleteFile(filename + "-wal"s);
++    util::deleteFile(filename + "-shm"s);
+     util::deleteFile(filename + "-journal"s);
+ }
+
+@@ -75,14 +76,6 @@ static std::string databaseJournalMode(const std::string& path) {
+     return query.get<std::string>(0);
+ }
+
+-static int databaseSyncMode(const std::string& path) {
+-    mapbox::sqlite::Database db = mapbox::sqlite::Database::open(path, mapbox::sqlite::ReadOnly);
+-    mapbox::sqlite::Statement stmt{db, "pragma synchronous"};
+-    mapbox::sqlite::Query query{stmt};
+-    query.run();
+-    return query.get<int>(0);
+-}
+-
+ static std::vector<std::string> databaseTableColumns(const std::string& path, const std::string& name) {
+     mapbox::sqlite::Database db = mapbox::sqlite::Database::open(path, mapbox::sqlite::ReadOnly);
+     const auto sql = std::string("pragma table_info(") + name + ")";
+@@ -122,10 +115,30 @@ TEST(OfflineDatabase, TEST_REQUIRES_WRITE(Create)) {
+     deleteDatabaseFiles();
+     OfflineDatabase db(filename, fixture::tileServerOptions);
+     EXPECT_FALSE(bool(db.get({Resource::Unknown, "maptiler://test"})));
++    EXPECT_EQ("wal", databaseJournalMode(filename));
+
+     EXPECT_EQ(0u, log.uncheckedCount());
+ }
+
++TEST(OfflineDatabase, TEST_REQUIRES_WRITE(ReopenCacheInWAL)) {
++    deleteDatabaseFiles();
++    {
++        OfflineDatabase db(filename, fixture::tileServerOptions);
++        ASSERT_TRUE(db.put(fixture::resource, fixture::response).first);
++    }
++    {
++        auto db = mapbox::sqlite::Database::open(filename, mapbox::sqlite::ReadWriteCreate);
++        db.exec("PRAGMA journal_mode = DELETE");
++    }
++    ASSERT_EQ("delete", databaseJournalMode(filename));
++
++    OfflineDatabase db(filename, fixture::tileServerOptions);
++    EXPECT_EQ("wal", databaseJournalMode(filename));
++    const auto response = db.get(fixture::resource);
++    ASSERT_TRUE(response && response->data);
++    EXPECT_EQ(*fixture::response.data, *response->data);
++}
++
+ #ifndef __QT__ // Qt doesn't expose the ability to register virtual file system handlers.
+ TEST(OfflineDatabase, TEST_REQUIRES_WRITE(CreateFail)) {
+     FixtureLog log;
+@@ -1528,11 +1541,7 @@ TEST(OfflineDatabase, MigrateFromV4Schema) {
+
+     EXPECT_EQ(6, databaseUserVersion(filename));
+
+-    // Journal mode should be DELETE after migration to v5.
+-    EXPECT_EQ("delete", databaseJournalMode(filename));
+-
+-    // Synchronous setting should be FULL (2) after migration to v5.
+-    EXPECT_EQ(2, databaseSyncMode(filename));
++    EXPECT_EQ("wal", databaseJournalMode(filename));
+
+     EXPECT_EQ(0u, log.uncheckedCount());
+ }
+@@ -1661,22 +1670,14 @@ TEST(OfflineDatabase, CorruptDatabaseOnOpen) {
+     }
+ }
+
+-TEST(OfflineDatabase, CorruptDatabaseOnQuery) {
++TEST(OfflineDatabase, CorruptDatabaseDuringWALSetup) {
+     FixtureLog log;
+     util::deleteFile(filename);
+     util::copyFile(filename, "test/fixtures/offline_database/corrupt-delayed.db");
+
+-    // This database is corrupt in a way that won't manifest itself until we
+-    // start querying it, so just opening it will not cause an error.
++    // Switching a file-backed cache to WAL detects corruption before its first read.
+     OfflineDatabase db(filename, fixture::tileServerOptions);
+-
+-    // Just opening this corrupt database should not have produced an error yet,
+-    // since PRAGMA user_version still succeeds with this database.
+-    EXPECT_EQ(0u, log.uncheckedCount());
+-
+-    // The first request fails because the database is corrupt and has to be recreated.
+-    EXPECT_EQ(std::nullopt, db.get(fixture::tile));
+-    EXPECT_EQ(1u, log.count(error(ResultCode::Corrupt, "Can't read resource: database disk image is malformed"), true));
++    EXPECT_EQ(1u, log.count(error(ResultCode::Corrupt, "Can't open database: database disk image is malformed"), true));
+     EXPECT_EQ(
+         1u,
+         log.count({EventSeverity::Warning, Event::Database, -1, "Removing existing incompatible offline database"}));
