@@ -174,7 +174,10 @@ public:
 #endif
 
     mln::MapOptions mapOptions;
-    mapOptions.withMapMode(mapMode).withSize(size).withPixelRatio(pixelRatio);
+    mapOptions.withMapMode(mapMode)
+        .withSize(size)
+        .withPixelRatio(pixelRatio)
+        .withFastPFOREnabled(true);
 
     // The log observer is process-global; set the Rust bridge observer exactly
     // once so later renderer constructions don't overwrite it.
