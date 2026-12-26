@@ -1,5 +1,5 @@
 diff --git i/src/mln/renderer/render_orchestrator.cpp w/src/mln/renderer/render_orchestrator.cpp
-index 7f6fe14..cbafba9 100644
+index 7f6fe14..fb49af2 100644
 --- i/src/mln/renderer/render_orchestrator.cpp
 +++ w/src/mln/renderer/render_orchestrator.cpp
 @@ -30,7 +30,9 @@
@@ -24,7 +24,7 @@ index 7f6fe14..cbafba9 100644
 +    const bool isStaticEvaluation = !isMapModeContinuous && updateParameters->timePoint == Clock::time_point::max();
 +    const bool sameStaticZoom = reuseStaticEvaluation && isStaticEvaluation && lastEvaluationWasStatic &&
 +                                zoom == zoomHistory.lastZoom;
-+    lastEvaluationWasStatic = isStaticEvaluation;
++    lastEvaluationWasStatic = false;
      if (!isMapModeContinuous) {
          // Reset zoom history state.
          zoomHistory.first = true;
@@ -58,7 +58,17 @@ index 7f6fe14..cbafba9 100644
                                             (layer.getStyleDependencies() & Dependency::Zoom);
 
          // Similarly, only re-evaluate on a global state change if the layer
-@@ -915,6 +929,7 @@ bool RenderOrchestrator::isLoaded() const {
+@@ -363,6 +377,9 @@ std::unique_ptr<RenderTree> RenderOrchestrator::createRenderTree(
+         }
+     }
+
++    // Only reuse properties after the entire evaluation pass completes.
++    lastEvaluationWasStatic = isStaticEvaluation;
++
+     const SourceDifference sourceDiff = diffSources(sourceImpls, updateParameters->sources);
+     sourceImpls = updateParameters->sources;
+
+@@ -915,6 +932,7 @@ bool RenderOrchestrator::isLoaded() const {
  void RenderOrchestrator::clearData() {
      MLN_TRACE_FUNC();
 
