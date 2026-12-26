@@ -1,21 +1,25 @@
 diff --git i/src/mln/renderer/style_diff.cpp w/src/mln/renderer/style_diff.cpp
-index 7b75fb7..a987a9e 100644
+index 7b75fb7..d3ff57f 100644
 --- i/src/mln/renderer/style_diff.cpp
 +++ w/src/mln/renderer/style_diff.cpp
 @@ -4,6 +4,8 @@
  #include <mln/util/variant.hpp>
  #include <mln/util/longest_common_subsequence.hpp>
- 
+
 +#include <algorithm>
 +
  namespace mln {
- 
+
  template <class T, class Eq>
-@@ -44,7 +46,39 @@ StyleDifference<T> diff(const Immutable<std::vector<T>>& a, const Immutable<std:
- 
+@@ -44,7 +46,40 @@ StyleDifference<T> diff(const Immutable<std::vector<T>>& a, const Immutable<std:
+
  ImageDifference diffImages(const Immutable<std::vector<ImmutableImage>>& a,
                             const Immutable<std::vector<ImmutableImage>>& b) {
 -    return diff(a, b, [](const ImmutableImage& lhs, const ImmutableImage& rhs) { return lhs->id == rhs->id; });
++    if (a == b) {
++        return {};
++    }
++
 +    // Style images are kept sorted by id (Style::Impl::addImage, onSpriteLoaded), so a
 +    // linear merge finds the same difference as the LCS diff. The LCS diff keeps one
 +    // vector of 2(N+M)+1 entries per edit step, O((N+M)^2) memory when a sprite of
@@ -28,9 +32,6 @@ index 7b75fb7..a987a9e 100644
 +    }
 +
 +    ImageDifference result;
-+    if (a == b) {
-+        return result;
-+    }
 +    auto aIt = a->begin();
 +    auto bIt = b->begin();
 +    while (aIt != a->end() || bIt != b->end()) {
@@ -50,5 +51,57 @@ index 7b75fb7..a987a9e 100644
 +    }
 +    return result;
  }
- 
+
  SourceDifference diffSources(const Immutable<std::vector<ImmutableSource>>& a,
+diff --git i/test/CMakeLists.txt w/test/CMakeLists.txt
+index a692303..c29341f 100644
+--- i/test/CMakeLists.txt
++++ w/test/CMakeLists.txt
+@@ -27,6 +27,7 @@ add_library(
+     ${PROJECT_SOURCE_DIR}/test/renderer/pattern_atlas.test.cpp
+     ${PROJECT_SOURCE_DIR}/test/renderer/renderable.test.cpp
+     ${PROJECT_SOURCE_DIR}/test/renderer/shader_registry.test.cpp
++    ${PROJECT_SOURCE_DIR}/test/renderer/style_diff.test.cpp
+     $<$<BOOL:${MLN_WITH_WEBGPU}>:${PROJECT_SOURCE_DIR}/test/renderer/wgsl_preprocessor.test.cpp>
+     ${PROJECT_SOURCE_DIR}/test/sprite/sprite_loader.test.cpp
+     ${PROJECT_SOURCE_DIR}/test/sprite/sprite_parser.test.cpp
+diff --git i/test/renderer/style_diff.test.cpp w/test/renderer/style_diff.test.cpp
+index 71d695f..62038d8 100644
+--- i/test/renderer/style_diff.test.cpp
++++ w/test/renderer/style_diff.test.cpp
+@@ -1,6 +1,7 @@
+ #include <mln/test/util.hpp>
+
+ #include <mln/renderer/style_diff.hpp>
++#include <mln/style/image_impl.hpp>
+ #include <mln/style/layer_impl.hpp>
+
+ using namespace mln;
+@@ -111,3 +112,27 @@ TEST(StyleDiff, Order) {
+     ASSERT_EQ(1, diff.removed.size());
+     ASSERT_EQ(0, diff.changed.size());
+ }
++
++TEST(StyleDiff, SharedImageSnapshot) {
++    auto images = makeMutable<std::vector<ImmutableImage>>();
++    images->push_back(makeMutable<style::Image::Impl>("station", PremultipliedImage({1, 1}), 1.0f));
++    const Immutable<std::vector<ImmutableImage>> snapshot(std::move(images));
++    const auto diff = diffImages(snapshot, snapshot);
++    EXPECT_TRUE(diff.added.empty());
++    EXPECT_TRUE(diff.removed.empty());
++    EXPECT_TRUE(diff.changed.empty());
++}
++
++TEST(StyleDiff, ReplacedImageInNewSnapshot) {
++    auto before = makeMutable<std::vector<ImmutableImage>>();
++    before->push_back(makeMutable<style::Image::Impl>("station", PremultipliedImage({1, 1}), 1.0f));
++    auto after = makeMutable<std::vector<ImmutableImage>>(*before);
++    after->front() = makeMutable<style::Image::Impl>("station", PremultipliedImage({2, 2}), 1.0f);
++    const auto diff = diffImages(Immutable<std::vector<ImmutableImage>>(std::move(before)),
++                                 Immutable<std::vector<ImmutableImage>>(std::move(after)));
++    EXPECT_TRUE(diff.added.empty());
++    EXPECT_TRUE(diff.removed.empty());
++    ASSERT_EQ(1u, diff.changed.size());
++    EXPECT_EQ(1u, diff.changed.at("station").before->image.size.width);
++    EXPECT_EQ(2u, diff.changed.at("station").after->image.size.width);
++}
