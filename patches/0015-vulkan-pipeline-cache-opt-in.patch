@@ -1,0 +1,188 @@
+diff --git i/include/mln/vulkan/renderer_backend.hpp w/include/mln/vulkan/renderer_backend.hpp
+index 5ab0f17..85f1850 100644
+--- i/include/mln/vulkan/renderer_backend.hpp
++++ w/include/mln/vulkan/renderer_backend.hpp
+@@ -49,6 +49,13 @@ public:
+     const vk::UniqueInstance& getInstance() const { return instance; }
+     const vk::PhysicalDevice& getPhysicalDevice() const { return physicalDevice; }
+     const vk::UniqueDevice& getDevice() const { return device; }
++    vk::PipelineCache getPipelineCache() const {
++#if defined(__linux__) && !defined(__ANDROID__)
++        return pipelineCache.get();
++#else
++        return {};
++#endif
++    }
+     const vk::UniqueCommandPool& getCommandPool() const { return commandPool; }
+     const vk::Queue& getGraphicsQueue() const { return graphicsQueue; }
+     const vk::Queue& getPresentQueue() const { return presentQueue; }
+@@ -101,6 +108,15 @@ protected:
+
+     void destroyResources();
+
++#if defined(__linux__) && !defined(__ANDROID__)
++private:
++    void initPipelineCache() noexcept;
++    void savePipelineCache() noexcept;
++
++    vk::UniquePipelineCache pipelineCache;
++    std::string pipelineCachePath;
++#endif
++
+ protected:
+     DynamicLoader dynamicLoader;
+     DispatchLoaderDynamic dispatcher;
+diff --git i/src/mln/shaders/vulkan/shader_program.cpp w/src/mln/shaders/vulkan/shader_program.cpp
+index 49ba5cf..5de7239 100644
+--- i/src/mln/shaders/vulkan/shader_program.cpp
++++ w/src/mln/shaders/vulkan/shader_program.cpp
+@@ -236,7 +236,8 @@ const vk::UniquePipeline& ShaderProgram::getPipeline(const PipelineInfo& pipelin
+                                         .setLayout(pipelineLayout.get())
+                                         .setRenderPass(pipelineInfo.renderPass);
+
+-    pipeline = std::move(device->createGraphicsPipelineUnique(nullptr, pipelineCreateInfo, nullptr, dispatcher).value);
++    pipeline = std::move(
++        device->createGraphicsPipelineUnique(backend.getPipelineCache(), pipelineCreateInfo, nullptr, dispatcher).value);
+     backend.setDebugName(pipeline.get(), shaderName + "_pipeline");
+
+     return pipeline;
+diff --git i/src/mln/vulkan/renderer_backend.cpp w/src/mln/vulkan/renderer_backend.cpp
+index 1119cca..54ede2e 100644
+--- i/src/mln/vulkan/renderer_backend.cpp
++++ w/src/mln/vulkan/renderer_backend.cpp
+@@ -1,3 +1,12 @@
++#if defined(__linux__) && !defined(__ANDROID__)
++#include <cstdio>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <unistd.h>
++#include <zlib.h>
++#endif
++
+ #include <mln/vulkan/renderer_backend.hpp>
+ #include <mln/vulkan/context.hpp>
+ #include <mln/vulkan/renderable_resource.hpp>
+@@ -402,6 +411,9 @@ void RendererBackend::init() {
+     // optional function pointer specialization for device
+     dispatcher.init(device.get());
+     physicalDeviceProperties = physicalDevice.getProperties(dispatcher);
++#if defined(__linux__) && !defined(__ANDROID__)
++    initPipelineCache();
++#endif
+     if (graphicsQueueIndex != -1) graphicsQueue = device->getQueue(graphicsQueueIndex, 0, dispatcher);
+     if (presentQueueIndex != -1) presentQueue = device->getQueue(presentQueueIndex, 0, dispatcher);
+
+@@ -709,6 +721,10 @@ void RendererBackend::destroyResources() {
+     vmaDestroyAllocator(allocator);
+     allocator = nullptr;
+
++#if defined(__linux__) && !defined(__ANDROID__)
++    savePipelineCache();
++    pipelineCache.reset();
++#endif
+     usingSharedContext ? void(device.release()) : device.reset();
+
+     // destroy this last so we have cleanup validation
+@@ -718,6 +734,101 @@ void RendererBackend::destroyResources() {
+     usingSharedContext ? void(instance.release()) : instance.reset();
+ }
+
++#if defined(__linux__) && !defined(__ANDROID__)
++namespace {
++
++constexpr std::size_t maxPipelineCacheBytes = 1024 * 1024;
++constexpr auto pipelineCacheFilename = "maplibre-vulkan-pipelines.bin";
++constexpr auto checksumBytes = sizeof(uint32_t);
++
++uint32_t checksum(const uint8_t* data, std::size_t size) {
++    return static_cast<uint32_t>(crc32_z(0, data, size));
++}
++
++bool matchesDevice(const std::vector<uint8_t>& data, const vk::PhysicalDeviceProperties& props) {
++    // The version-one header is little-endian. Linux Vulkan uses little-endian
++    // hosts on the architectures targeted by this experimental cache.
++    VkPipelineCacheHeaderVersionOne header{};
++    if (data.size() < sizeof(header)) return false;
++    std::memcpy(&header, data.data(), sizeof(header));
++    return header.headerSize == sizeof(header) && header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
++           header.vendorID == props.vendorID && header.deviceID == props.deviceID &&
++           std::memcmp(header.pipelineCacheUUID, props.pipelineCacheUUID.data(), VK_UUID_SIZE) == 0;
++}
++
++std::vector<uint8_t> readPipelineCache(const std::string& path) {
++    std::error_code error;
++    if (!std::filesystem::is_regular_file(path, error)) return {};
++    std::ifstream file(path, std::ios::binary | std::ios::ate);
++    const auto size = static_cast<std::streamoff>(file.tellg());
++    if (size <= static_cast<std::streamoff>(checksumBytes) || size > static_cast<std::streamoff>(maxPipelineCacheBytes)) {
++        return {};
++    }
++    std::vector<uint8_t> data(static_cast<std::size_t>(size));
++    if (!file.seekg(0) || !file.read(reinterpret_cast<char*>(data.data()), data.size())) return {};
++
++    // A disposable snapshot can be lost on power failure. Never pass a torn or
++    // truncated blob to the driver, even if its device header is intact.
++    const auto payloadSize = data.size() - checksumBytes;
++    uint32_t expected{};
++    std::memcpy(&expected, data.data() + payloadSize, checksumBytes);
++    if (expected != checksum(data.data(), payloadSize)) return {};
++    data.resize(payloadSize);
++    return data;
++}
++
++} // namespace
++
++void RendererBackend::initPipelineCache() noexcept try {
++    const char* directory = std::getenv("MLN_VULKAN_PIPELINE_CACHE_DIR");
++    if (!directory || !std::filesystem::path(directory).is_absolute()) return;
++    pipelineCachePath = (std::filesystem::path(directory) / pipelineCacheFilename).string();
++    const auto data = readPipelineCache(pipelineCachePath);
++    if (matchesDevice(data, physicalDeviceProperties)) {
++        try {
++            pipelineCache = device->createPipelineCacheUnique(vk::PipelineCacheCreateInfo({}, data.size(), data.data()),
++                                                               nullptr,
++                                                               dispatcher);
++        } catch (const vk::SystemError&) {
++            // Stale or rejected driver data is a cache miss.
++        }
++    }
++    if (!pipelineCache) {
++        pipelineCache = device->createPipelineCacheUnique({}, nullptr, dispatcher);
++    }
++} catch (...) {
++    // Pipeline creation works without a cache.
++}
++
++void RendererBackend::savePipelineCache() noexcept try {
++    if (!pipelineCache) return;
++    std::size_t size = 0;
++    if (device->getPipelineCacheData(pipelineCache.get(), &size, nullptr, dispatcher) != vk::Result::eSuccess ||
++        size <= sizeof(VkPipelineCacheHeaderVersionOne) || size > maxPipelineCacheBytes - checksumBytes) {
++        return;
++    }
++    std::vector<uint8_t> data(size + checksumBytes);
++    if (device->getPipelineCacheData(pipelineCache.get(), &size, data.data(), dispatcher) != vk::Result::eSuccess) return;
++    const auto sum = checksum(data.data(), size);
++    std::memcpy(data.data() + size, &sum, checksumBytes);
++    const auto bytes = size + checksumBytes;
++
++    // Each renderer gets its own temporary file so concurrent teardown can only
++    // replace the snapshot with another complete one.
++    std::string temporary = pipelineCachePath + ".XXXXXX";
++    const int fd = mkstemp(temporary.data());
++    if (fd < 0) return;
++    const auto written = write(fd, data.data(), bytes);
++    const int status = close(fd);
++    if (written != static_cast<ssize_t>(bytes) || status != 0 ||
++        std::rename(temporary.c_str(), pipelineCachePath.c_str()) != 0) {
++        std::remove(temporary.c_str());
++    }
++} catch (...) {
++    // A cache write failure must not interrupt renderer teardown.
++}
++#endif
++
+ /// @brief Register a list of types with a shader registry instance
+ /// @tparam ...ShaderID Pack of BuiltIn:: shader IDs
+ /// @param registry A shader registry instance
