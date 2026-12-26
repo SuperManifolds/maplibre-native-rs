@@ -1,0 +1,80 @@
+diff --git i/src/mln/renderer/render_orchestrator.cpp w/src/mln/renderer/render_orchestrator.cpp
+index 7f6fe14..cbafba9 100644
+--- i/src/mln/renderer/render_orchestrator.cpp
++++ w/src/mln/renderer/render_orchestrator.cpp
+@@ -30,7 +30,9 @@
+ #include <mln/util/logging.hpp>
+
+ #include <algorithm>
++#include <cstdlib>
+ #include <iterator>
++#include <string_view>
+
+ namespace mln {
+
+@@ -181,6 +183,15 @@ std::unique_ptr<RenderTree> RenderOrchestrator::createRenderTree(
+     const auto startTime = util::MonotonicTimer::now().count();
+
+     const bool isMapModeContinuous = updateParameters->mode == MapMode::Continuous;
++    const auto zoom = static_cast<float>(updateParameters->transformState.getZoom());
++    static const bool reuseStaticEvaluation = [] {
++        const char* env = std::getenv("MLN_REUSE_STATIC_EVALUATION");
++        return env != nullptr && std::string_view(env) == "1";
++    }();
++    const bool isStaticEvaluation = !isMapModeContinuous && updateParameters->timePoint == Clock::time_point::max();
++    const bool sameStaticZoom = reuseStaticEvaluation && isStaticEvaluation && lastEvaluationWasStatic &&
++                                zoom == zoomHistory.lastZoom;
++    lastEvaluationWasStatic = isStaticEvaluation;
+     if (!isMapModeContinuous) {
+         // Reset zoom history state.
+         zoomHistory.first = true;
+@@ -192,8 +203,7 @@ std::unique_ptr<RenderTree> RenderOrchestrator::createRenderTree(
+         }
+     }
+
+-    const bool zoomChanged = zoomHistory.update(static_cast<float>(updateParameters->transformState.getZoom()),
+-                                                updateParameters->timePoint);
++    const bool zoomChanged = zoomHistory.update(zoom, updateParameters->timePoint);
+
+     const TransitionOptions transitionOptions = isMapModeContinuous ? updateParameters->transitionOptions
+                                                                     : TransitionOptions();
+@@ -280,6 +290,10 @@ std::unique_ptr<RenderTree> RenderOrchestrator::createRenderTree(
+     imageManager->notifyIfMissingImageAdded();
+     imageManager->setLoaded(updateParameters->spriteLoaded);
+
++    // The existing evaluated properties depend on the immutable style and state
++    // snapshots and the settled zoom. Keep tile selection, placement and drawing
++    // per frame, and keep the existing checks for active transitions/crossfades.
++    const bool reuseEvaluatedZoom = sameStaticZoom && !globalStateChanged && layerImpls == updateParameters->layers;
+     const LayerDifference layerDiff = diffLayers(layerImpls, updateParameters->layers);
+     layerImpls = updateParameters->layers;
+     const bool layersAddedOrRemoved = !layerDiff.added.empty() || !layerDiff.removed.empty();
+@@ -345,7 +359,7 @@ std::unique_ptr<RenderTree> RenderOrchestrator::createRenderTree(
+
+         // Only re-evaluate on change of zoom if the style has some reference to it
+         using expression::Dependency;
+-        const bool zoomChangedAndMatters = zoomChanged && !layerAddedOrChanged &&
++        const bool zoomChangedAndMatters = zoomChanged && !reuseEvaluatedZoom && !layerAddedOrChanged &&
+                                            (layer.getStyleDependencies() & Dependency::Zoom);
+
+         // Similarly, only re-evaluate on a global state change if the layer
+@@ -915,6 +929,7 @@ bool RenderOrchestrator::isLoaded() const {
+ void RenderOrchestrator::clearData() {
+     MLN_TRACE_FUNC();
+
++    lastEvaluationWasStatic = false;
+     if (!sourceImpls->empty()) sourceImpls = makeMutable<std::vector<Immutable<style::Source::Impl>>>();
+     if (!layerImpls->empty()) layerImpls = makeMutable<std::vector<Immutable<style::Layer::Impl>>>();
+     if (!imageImpls->empty()) imageImpls = makeMutable<std::vector<Immutable<style::Image::Impl>>>();
+diff --git i/src/mln/renderer/render_orchestrator.hpp w/src/mln/renderer/render_orchestrator.hpp
+index c7cebfb..c227846 100644
+--- i/src/mln/renderer/render_orchestrator.hpp
++++ w/src/mln/renderer/render_orchestrator.hpp
+@@ -208,6 +208,7 @@ private:
+     RendererObserver* observer;
+
+     ZoomHistory zoomHistory;
++    bool lastEvaluationWasStatic = false;
+     TransformState transformState;
+
+     std::shared_ptr<GlyphManager> glyphManager;
